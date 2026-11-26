@@ -1,0 +1,66 @@
+name: Deploy ke Octopus
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  octopus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan paket situs
+        run: |
+          VERSION="1.0.${{ github.run_number }}"
+          mkdir -p package/tikus-berdasi-3d
+          cp index.html package/tikus-berdasi-3d/
+          cp -r assets package/tikus-berdasi-3d/
+          zip -qr "tikus-berdasi-3d.${VERSION}.zip" tikus-berdasi-3d
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Cek secret Octopus
+        id: cek
+        run: |
+          if [ -z "${{ secrets.OCTOPUS_SERVER_URL }}" ] || [ -z "${{ secrets.OCTOPUS_API_KEY }}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Secret OCTOPUS_SERVER_URL / OCTOPUS_API_KEY belum diatur di repo - deploy dilewati."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instal Octopus CLI
+        if: steps.cek.outputs.skip == 'false'
+        uses: OctopusDeploy/install-octopus-cli-action@v1
+
+      - name: Push paket ke feed Octopus
+        if: steps.cek.outputs.skip == 'false'
+        run: |
+          octo push-package \
+            --package "tikus-berdasi-3d.${VERSION}.zip" \
+            --server "${{ secrets.OCTOPUS_SERVER_URL }}" \
+            --apiKey "${{ secrets.OCTOPUS_API_KEY }}" \
+            --space "${{ vars.OCTOPUS_SPACE || 'Default' }}" \
+            --replaceExisting
+
+      - name: Buat release
+        if: steps.cek.outputs.skip == 'false'
+        run: |
+          octo create-release \
+            --project "tikus-berdasi-3d" \
+            --version "${VERSION}" \
+            --server "${{ secrets.OCTOPUS_SERVER_URL }}" \
+            --apiKey "${{ secrets.OCTOPUS_API_KEY }}" \
+            --space "${{ vars.OCTOPUS_SPACE || 'Default' }}"
+
+      - name: Deploy release
+        if: steps.cek.outputs.skip == 'false'
+        run: |
+          octo deploy-release \
+            --project "tikus-berdasi-3d" \
+            --releaseNumber "${VERSION}" \
+            --deployTo "${{ vars.OCTOPUS_ENVIRONMENT || 'Production' }}" \
+            --server "${{ secrets.OCTOPUS_SERVER_URL }}" \
+            --apiKey "${{ secrets.OCTOPUS_API_KEY }}" \
+            --space "${{ vars.OCTOPUS_SPACE || 'Default' }}"
